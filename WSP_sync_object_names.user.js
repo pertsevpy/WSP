@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WSP_sync_object_names
 // @namespace    https://github.com/pertsevpy/WSP/
-// @version      1.0.0
-// @description  Синхронизация наименований объектов: nameobj из managerobject в full_name через /api/general/ (с прогресс-баром). Проверено на V37.0.0.25
+// @version      1.3.0
+// @description  Синхронизация наименований объектов: nameobj из managerobject → full_name через /api/general/ (с прогресс-баром). Проверено на V37.0.0.25 - V37.0.0.54i
 // @author       Pavel P.
 // @license      Unlicense
 // @updateURL    https://raw.githubusercontent.com/pertsevpy/WSP/main/WSP_sync_object_names.user.js
@@ -20,14 +20,30 @@
 (function () {
     'use strict';
 
+    // ─── Настройки ──────────────────────────────────────────────
+    // BASE_URL берём из location.origin, чтобы скрипт работал на любом
+    // из хостов, перечисленных в @match.
     const BASE_URL   = location.origin;
     const BUTTON_ID  = 'sync-object-names-button';
     const PANEL_ID   = 'sync-object-names-panel';
+
+    // Диапазон объектов для синхронизации.
+    // Для отладки можно сузить, например, до 11–12.
     const NUMOBJ_MIN = 10;
     const NUMOBJ_MAX = 1000;
 
+    // ─── Поддерживаемые версии WSP ──────────────────────────────
+    // Скрипт выполняется только на версиях WSP в диапазоне
+    // [MIN_APP_VERSION, MAX_APP_VERSION]. Буквенный суффикс после
+    // числовой части (например, "i" в "V37.0.0.54i") игнорируется.
+    // Формат: "V<major>.<minor>.<patch>.<build>".
+    const MIN_APP_VERSION = 'V37.0.0.25';
+    const MAX_APP_VERSION = 'V37.0.0.54';
+
     let cancelRequested = false;
     let lastReport      = '';
+    // Флаг совместимости: null — ещё не проверено, true/false — результат.
+    let versionSupported = null;
 
     // ─── HTTP ───────────────────────────────────────────────────
     function makeRequest(method, url, data = null) {
@@ -49,6 +65,58 @@
                 ontimeout: () => reject(new Error('Таймаут запроса'))
             });
         });
+    }
+
+    // ─── Проверка версии ────────────────────────────────────────
+
+    // Извлекает числовую часть версии: "V37.0.0.54i" → [37, 0, 0, 54].
+    // Буквенный суффикс и ведущая "V"/"v" отбрасываются.
+    function parseVersion(str) {
+        if (!str) return null;
+        const m = String(str).trim().match(/(\d+)\.(\d+)\.(\d+)\.(\d+)/);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    }
+
+    // Сравнивает две версии, возвращает -1/0/1.
+    function cmpVersions(a, b) {
+        for (let i = 0; i < Math.max(a.length, b.length); i++) {
+            const va = a[i] || 0;
+            const vb = b[i] || 0;
+            if (va < vb) return -1;
+            if (va > vb) return 1;
+        }
+        return 0;
+    }
+
+    // Возвращает true, если версия сервера входит в поддерживаемый диапазон.
+    function isVersionSupported(versionStr) {
+        const min = parseVersion(MIN_APP_VERSION);
+        const max = parseVersion(MAX_APP_VERSION);
+        const cur = parseVersion(versionStr);
+        if (!min || !max || !cur) return false;
+        return cmpVersions(cur, min) >= 0 && cmpVersions(cur, max) <= 0;
+    }
+
+    // Запрашивает /api/version_app/ и кэширует результат в versionSupported.
+    // Вызывается один раз при старте; при ошибке считает версию неподдерживаемой.
+    async function checkAppVersion() {
+        if (versionSupported !== null) return versionSupported;
+        try {
+            const data = await makeRequest('GET', `${BASE_URL}/api/version_app/`);
+            const version = data && data.version ? String(data.version) : '';
+            versionSupported = isVersionSupported(version);
+            console.log(
+                `[SYNC] версия сервера: ${version || 'неизвестна'}, ` +
+                `поддерживаемый диапазон: ${MIN_APP_VERSION}–${MAX_APP_VERSION}, ` +
+                `результат: ${versionSupported ? 'OK' : 'НЕ ПОДДЕРЖИВАЕТСЯ'}`
+            );
+            return versionSupported;
+        } catch (e) {
+            console.warn('[SYNC] не удалось получить версию сервера:', e);
+            versionSupported = false;
+            return false;
+        }
     }
 
     // ─── UI helpers ─────────────────────────────────────────────
@@ -318,6 +386,8 @@
         return btn;
     }
 
+    // Вставляет кнопку и панель в блок «Менеджер объектов».
+    // Идемпотентна; при отсутствии поддержки версии — ничего не делает.
     function ensureButton() {
         const onPage = location.hash.indexOf('pagemanagerobject') !== -1;
         const hasBtn   = !!document.getElementById(BUTTON_ID);
@@ -329,6 +399,9 @@
             return;
         }
         if (hasBtn && hasPanel) return;
+
+        // Если версия уже проверена и не поддерживается — не создаём UI.
+        if (versionSupported === false) return;
 
         const root = document.querySelector('#content_admin.react_contentAdmin');
         if (!root) return;
@@ -345,8 +418,22 @@
     }
 
     // ─── Инициализация ──────────────────────────────────────────
-    ensureButton();
-    window.addEventListener('hashchange', ensureButton);
-    new MutationObserver(ensureButton).observe(document.documentElement, { childList: true, subtree: true });
-    setInterval(ensureButton, 1000);
+    // Сначала проверяем версию сервера, затем запускаем обычную логику
+    // вставки кнопки. Пока версия не проверена, UI не создаётся.
+    async function init() {
+        await checkAppVersion();
+        if (versionSupported === false) {
+            console.warn(
+                `[SYNC] версия сервера вне диапазона ${MIN_APP_VERSION}–${MAX_APP_VERSION}. ` +
+                `Скрипт не будет активирован.`
+            );
+            return;
+        }
+        ensureButton();
+        window.addEventListener('hashchange', ensureButton);
+        new MutationObserver(ensureButton).observe(document.documentElement, { childList: true, subtree: true });
+        setInterval(ensureButton, 1000);
+    }
+
+    init();
 })();
