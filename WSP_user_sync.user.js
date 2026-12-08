@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WSP_user_sync
 // @namespace    https://github.com/pertsevpy/WSP/
-// @version      2.2.0
+// @version      2.2.1
 // @description  Добавляет кнопку синхронизации в первый div.col-lg-12 на странице "Менеджер доступа". обновленная версия WSP_pagemanageraccess.user.js для V37.*
 // @author       Pavel P.
 // @license      Unlicense
@@ -10,7 +10,10 @@
 // @match        *://127.0.0.1/*
 // @match        *://localhost/*
 // @match        *://192.168.1.100/*
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      192.168.1.100
+// @connect      127.0.0.1
+// @connect      localhost
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -19,9 +22,13 @@
 
     const FIRST_USER  = '1';
     const usernames   = ['user1', 'user2', 'user3', 'user4', 'user5'];
-    const BASE_URL    = 'http://192.168.1.100:8000';
+    // Базовый URL берём из текущего origin, чтобы скрипт работал на любом
+    // из хостов, перечисленных в @match (127.0.0.1 / localhost / 192.168.1.100).
+    const BASE_URL    = location.origin;
     const BUTTON_ID   = 'sync-users-button';
 
+    // Универсальный HTTP-запрос через GM_xmlhttpRequest (обход CORS).
+    // Возвращает Promise: JSON при возможности, иначе сырой текст.
     function makeRequest(method, url, data = null) {
         return new Promise((resolve, reject) => {
             GM_xmlhttpRequest({
@@ -69,6 +76,11 @@
         return { username, cleared: current.length };
     }
 
+    // Основной сценарий синхронизации:
+    // 1) берём эталонный список объектов у FIRST_USER;
+    // 2) «очищаем» состояние у каждого пользователя из usernames;
+    // 3) синхронизируем всех с эталоном;
+    // 4) показываем сводку (alert) и подробности в консоли.
     async function syncUsers(event) {
         const btn = event.target;
         btn.disabled = true;
@@ -135,6 +147,7 @@
         }
     }
 
+    // Создаёт кнопку синхронизации с обработчиком.
     function createButton() {
         const b = document.createElement('button');
         b.id = BUTTON_ID;
@@ -149,6 +162,9 @@
         return b;
     }
 
+    // Вставляет кнопку в первый div.col-lg-12 на странице «Менеджер доступа».
+    // Если мы не на этой странице — удаляет кнопку, если она уже есть.
+    // Идемпотентна: повторный вызов не создаёт дубликат.
     function ensureButton() {
         const onPage = location.hash.indexOf('pagemanageraccess') !== -1;
         const existing = document.getElementById(BUTTON_ID);
