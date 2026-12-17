@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WSP_pageoperator_ui
 // @namespace    https://github.com/pertsevpy/WSP/
-// @version      3.3.0
-// @description  UI-улучшения оператора WSP: шрифт, аккордеон, клик по ленте, «Закрыть все» тревоги, осветление фонов, индикация связи, запоминание вкладки, одноразовое включение скрывающих галочек, автоочистка фильтра объектов
+// @version      3.4.0
+// @description  UI-улучшения оператора WSP: шрифт, аккордеон, клик по ленте, "Закрыть все" тревоги (с отменой), осветление фонов, индикация связи, запоминание вкладки, одноразовое включение скрывающих галочек, автоочистка фильтра объектов
 // @author       Pavel P.
 // @license      Unlicense
 // @updateURL    https://raw.githubusercontent.com/pertsevpy/WSP/main/WSP_pageoperator_ui.user.js
@@ -36,12 +36,13 @@
     const CLOSE_ALL_BTN_ID = 'wsp-close-all-alarms';
     const CLOSE_ALL_DELAY  = 250;
     const CLOSE_ALL_TIMEOUT = 10000;
+    const CLOSE_ALL_ORIGINAL_TEXT = 'Закрыть все';
 
     // Автоочистка поля фильтра объектов (.operator-object-filter):
     // через FILTER_CLEAR_DELAY мс после последнего клика по полю оно
     // очищается. Повторный клик сбрасывает таймер.
     const OBJECT_FILTER_SEL  = 'input.operator-object-filter';
-    const FILTER_CLEAR_DELAY = 60 * 1000;
+    const FILTER_CLEAR_DELAY = 6 * 1000;
 
     // ─── Базовые стили (применяются всегда) ─────────────────────
     const CSS_BASE = `
@@ -435,13 +436,38 @@
     // Пауза между запросами, чтобы не перегружать сервер.
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-    // Обработчик кнопки «Закрыть все»: собирает номера плиток,
-    // подтверждает, последовательно шлёт clearAlarm, показывает прогресс
-    // в тексте кнопки и итоговый alert со сводкой.
+    // Состояние операции «Закрыть все».
+    //   closeAllRunning          — сейчас идёт цикл (клик по кнопке = «Остановить»);
+    //   closeAllCancelRequested  — пользователь нажал «Остановить», цикл завершится
+    //                              после текущего запроса и выйдет из for.
+    let closeAllRunning = false;
+    let closeAllCancelRequested = false;
+
+    // Цвета кнопки «Закрыть все» в разных состояниях:
+    //   обычное — красное (опасная операция);
+    //   во время работы — оранжевое (визуальная подсказка «можно остановить»).
+    const CLOSE_ALL_BG_IDLE    = '#dc3545';
+    const CLOSE_ALL_BG_RUNNING = '#fd7e14';
+
+    // Обработчик кнопки «Закрыть все»/«Остановить»:
+    //   - первый клик: собирает номера плиток, подтверждает, запускает цикл;
+    //   - клик во время работы: взводит флаг отмены (btn не disabled — иначе
+    //     пользователь не смог бы остановить операцию);
+    //   - по завершении (или отмене): показывает сводку и возвращает кнопку
+    //     в исходное состояние.
     async function onCloseAllClick(e) {
         const btn = e.currentTarget;
-        const originalText = btn.textContent;
 
+        // Уже идёт — этот клик означает «Остановить».
+        if (closeAllRunning) {
+            closeAllCancelRequested = true;
+            btn.textContent = 'Остановка...';
+            btn.style.backgroundColor = CLOSE_ALL_BG_IDLE;
+            console.log('[CLOSE-ALL] запрошена отмена пользователем');
+            return;
+        }
+
+        // Старт новой операции: подтверждение и список номеров.
         const numbers = collectTileNumbers();
         if (numbers.length === 0) {
             alert('Плитки объектов не найдены.');
@@ -452,13 +478,20 @@
             return;
         }
 
-        btn.disabled = true;
-        btn.textContent = `Закрытие 0/${numbers.length}...`;
+        closeAllRunning = true;
+        closeAllCancelRequested = false;
+        btn.style.backgroundColor = CLOSE_ALL_BG_RUNNING;
+        btn.textContent = `Остановить (0/${numbers.length})`;
 
         const ok = [];
         const fail = [];
 
         for (let i = 0; i < numbers.length; i++) {
+            if (closeAllCancelRequested) {
+                console.log(`[CLOSE-ALL] прервано на ${i}/${numbers.length}`);
+                break;
+            }
+
             const num = numbers[i];
             try {
                 await clearAlarm(num);
@@ -468,15 +501,26 @@
                 fail.push({ num, error: err.message });
                 console.error(`[CLOSE-ALL] ${num}: ${err.message}`);
             }
-            btn.textContent = `Закрытие ${i + 1}/${numbers.length}...`;
-            if (i < numbers.length - 1) await sleep(CLOSE_ALL_DELAY);
+
+            btn.textContent = `Остановить (${i + 1}/${numbers.length})`;
+            if (i < numbers.length - 1 && !closeAllCancelRequested) {
+                await sleep(CLOSE_ALL_DELAY);
+            }
         }
 
-        btn.disabled = false;
-        btn.textContent = originalText;
+        // Завершение (нормальное или по отмене) — восстановить кнопку.
+        const wasCancelled = closeAllCancelRequested;
+        closeAllRunning = false;
+        closeAllCancelRequested = false;
+        btn.style.backgroundColor = CLOSE_ALL_BG_IDLE;
+        btn.textContent = CLOSE_ALL_ORIGINAL_TEXT;
 
+        const processed = ok.length + fail.length;
         const lines = [
-            `Готово. Успешно: ${ok.length}, ошибок: ${fail.length}`,
+            (wasCancelled
+                ? `Остановлено. Обработано ${processed} из ${numbers.length}`
+                : `Готово. Обработано ${processed} из ${numbers.length}`) +
+                `\nУспешно: ${ok.length}, ошибок: ${fail.length}`,
             ok.length   ? `OK: ${ok.join(', ')}` : '',
             fail.length ? `Ошибки: ${fail.map(f => `${f.num} (${f.error})`).join('; ')}` : ''
         ].filter(Boolean).join('\n');
@@ -484,15 +528,17 @@
     }
 
     // Создаёт красную кнопку «Закрыть все» с обработчиком.
+    // Кнопка НЕ блокируется (disabled) — во время работы она превращается
+    // в «Остановить (i/N)» и остаётся кликабельной.
     function createCloseAllButton() {
         const b = document.createElement('button');
         b.id = CLOSE_ALL_BTN_ID;
         b.type = 'button';
-        b.textContent = 'Закрыть все';
+        b.textContent = CLOSE_ALL_ORIGINAL_TEXT;
         Object.assign(b.style, {
             margin: '0 10px 0 0',
             padding: '4px 12px',
-            backgroundColor: '#dc3545',
+            backgroundColor: CLOSE_ALL_BG_IDLE,
             color: '#fff',
             border: 'none',
             borderRadius: '4px',
@@ -668,7 +714,6 @@
             if (!input) return;
             if (!input.value) return;
 
-            // Очищаем через нативный сеттер (React-friendly)
             try {
                 if (nativeValueSetter) nativeValueSetter.call(input, '');
                 else input.value = '';
@@ -683,10 +728,6 @@
             );
         }, FILTER_CLEAR_DELAY);
     }
-
-    document.addEventListener('click', (e) => {
-        if (e.target.closest(OBJECT_FILTER_SEL)) scheduleFilterClear();
-    }, true);
 
     document.addEventListener('click', (e) => {
         if (e.target.closest(OBJECT_FILTER_SEL)) scheduleFilterClear();
