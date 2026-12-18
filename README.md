@@ -68,7 +68,7 @@ If your server is reachable at a different address/port:
 
 | Script | Version | Purpose |
 |---|---|---|
-| [`WSP_pageoperator_ui.user.js`](#wsp_pageoperator_uiuserjs) | 3.3.0 | Operator UI: font, accordion, event feed click, "Close All" (alarms), connection indicator, tab memory, filter auto-clear |
+| [`WSP_pageoperator_ui.user.js`](#wsp_pageoperator_uiuserjs) | 3.5.0 | Operator UI: font, accordion, event feed click, "Close All" (alarms, with cancellation), theme (light/dark/off), connection indicator, tab memory, filter auto-clear |
 | [`WSP_sync_object_names.user.js`](#wsp_sync_object_namesuserjs) | 1.3.0 | Synchronization of object names: `nameobj` → `full_name` via `/api/general/`. Works on versions V37.0.0.25 - V37.0.0.54i |
 | [`WSP_user_sync.user.js`](#wsp_user_syncuserjs) | 2.2.1 | Synchronization of assigned objects between users |
 | [`WSP_engineering_report.user.js`](#wsp_engineering_reportuserjs) | 3.1.0 | Engineering report: list of a user's objects with full name, phones, address, and CSV export |
